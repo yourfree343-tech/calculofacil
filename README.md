@@ -1,0 +1,58 @@
+![CálculoFácil](docs/banner.png)
+
+# CálculoFácil
+
+Hojas de cálculo para Windows 10 y 11, de **Agencia Daga**. Abre y guarda libros de Excel (.xlsx).
+
+![CálculoFácil en tema claro](docs/captura.png)
+
+## Instalar
+1. Descarga `CalculoFacil-<versión>-instalador.exe` de la página de [versiones](../../releases/latest).
+2. Ábrelo. Si Windows muestra «Windows protegió su PC», pulsa **Más información > Ejecutar de todas formas**
+   (el instalador no lleva firma de código).
+3. Se instala para tu usuario, sin permisos de administrador.
+
+El programa busca actualizaciones al iniciarse (se puede desactivar en el menú Ayuda).
+
+## Qué hace
+- **Cuadrícula como la de Excel:** Intro y Tab, F2, Ctrl + flechas, filas y columnas enteras, controlador de relleno
+  (series de números, fechas, meses y días de la semana), anchos y altos con el ratón, celdas combinadas.
+- **Fórmulas en español** (`=SUMA(A1:A10)`, `=SI(B2>100;"Sí";"No")`, `=BUSCARV(...)`), con más de 150 funciones:
+  matemáticas, estadística, texto, fechas, búsqueda, lógicas y finanzas. Para meter una referencia basta con hacer
+  clic en la celda mientras escribes la fórmula. También entiende los nombres en inglés.
+- **Formato:** fuente, tamaño, negrita, cursiva, subrayado, color, relleno, bordes, alineación, ajustar texto,
+  moneda, porcentaje, fechas y decimales.
+- **Hojas:** añadir, renombrar, duplicar, mover, eliminar y color de la pestaña.
+- Insertar y eliminar filas y columnas, ocultarlas, ordenar, buscar y reemplazar, pegado especial (solo valores,
+  fórmulas o formato), autosuma, y suma, promedio y recuento de lo que seleccionas.
+- **Archivos:** abre y guarda Excel (.xlsx) y CSV; exporta a PDF e imprime.
+- Copia automática cada minuto: si el programa o el equipo se cierran de golpe, ofrece recuperar el libro.
+- Varios libros en pestañas, tema claro y oscuro:
+
+![CálculoFácil en tema oscuro](docs/captura_oscuro.png)
+
+### Lo que todavía no hace
+Gráficos, imágenes, formato condicional, listas desplegables, filtros, tablas dinámicas, comentarios, macros y
+hojas .xls u .ods. Si un .xlsx tiene algo de esto, CálculoFácil lo avisa al abrirlo. Los paneles inmovilizados se
+conservan al guardar, pero todavía no se ven.
+
+## Desarrollo
+Python 3.11 + PySide6 + openpyxl.
+
+```
+py -3.11 -m venv .venv
+.venv\Scripts\pip install pyside6 openpyxl truststore pyinstaller pillow
+.venv\Scripts\python main.py
+```
+
+- Compilar el programa y el instalador: `.venv\Scripts\python build.py` (necesita Inno Setup 6:
+  `winget install JRSoftware.InnoSetup`).
+- Pruebas: `.venv\Scripts\python tests\prueba_auto.py <carpeta>` (debe terminar con `TODO OK`).
+
+### Publicar una versión nueva
+1. Sube `__version__` en `calculofacil/__init__.py` y añade sus novedades en `NOVEDADES.md`.
+2. `.venv\Scripts\python build.py`
+3. Haz commit y push.
+4. `.venv\Scripts\python publicar.py`: crea la versión en GitHub con el instalador.
+
+© 2026 Agencia Daga

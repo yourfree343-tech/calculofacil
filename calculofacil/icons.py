@@ -104,6 +104,9 @@ ICONS.update({
     "cut": '<circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8 16 19 4M16 16 5 4"/>',
     "paste": '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/>',
     "freeze": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v16" stroke-width="2.6"/>',
+    "chart": '<path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6"/><rect x="12" y="7" width="3" height="11"/><rect x="17" y="10" width="3" height="8"/>',
+    "cond": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 4v16"/><rect x="10" y="10" width="10" height="4" fill="currentColor" stroke="none" opacity=".55"/>',
+    "filter": '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
 })
 
 _cache = {}

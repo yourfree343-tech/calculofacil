@@ -4,10 +4,11 @@ import html
 import io
 import os
 
-from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
-from PySide6.QtGui import (QAbstractTextDocumentLayout, QFont, QPageLayout, QPageSize, QPainter, QPdfWriter,
-                           QTextDocument)
+from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt, QUrl
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QImage, QPageLayout, QPageSize, QPainter,
+                           QPdfWriter, QTextDocument)
 
+from . import extras as X
 from . import xlsxio
 from .numfmt import format_value, parse_input
 from .workbook import Cell, Sheet, Workbook
@@ -133,6 +134,7 @@ def sheet_html(wb, sheet, rect=None, gridlines=True):
                     covered.add((x, y))
     cols = [c for c in range(c1, c2 + 1) if c not in sheet.hidden_cols]
     grid = "#d0d0d0" if gridlines else "transparent"
+    cache = X.CondCache()
     out = ['<table cellspacing="0" cellpadding="2" style="border-collapse:collapse; '
            'font-family:Calibri; font-size:11pt;">']
     out.append("<tr>" + "".join(f'<td width="{sheet.col_width(c)}" style="padding:0; border:none"></td>'
@@ -150,6 +152,7 @@ def sheet_html(wb, sheet, rect=None, gridlines=True):
             txt, color = format_value(v, st.fmt if st else "General") if cell else ("", None)
             css = [f"border:1px solid {grid}"]
             al = None
+            cf = X.cond_eval(wb, sheet, r, c, v, cache) if cell and sheet.cond else None
             if st:
                 if st.bold:
                     css.append("font-weight:bold")
@@ -168,7 +171,11 @@ def sheet_html(wb, sheet, rect=None, gridlines=True):
                     css.append(f"font-size:{st.size}pt")
                 if color or st.color:
                     css.append(f"color:{color or st.color}")
-                if st.fill:
+                if cf and cf.get("color"):
+                    css.append(f"color:{cf['color']}")
+                if cf and (cf.get("fill") or cf.get("bar")):
+                    css.append(f"background-color:{cf.get('fill') or X._mix('#ffffff', cf['bar'][1], 0.45)}")
+                elif st.fill:
                     css.append(f"background-color:{st.fill}")
                 for side, b in zip(("top", "right", "bottom", "left"), st.borders):
                     if b:
@@ -192,6 +199,28 @@ def sheet_html(wb, sheet, rect=None, gridlines=True):
     return "".join(out)
 
 
+def charts_in(sheet, rect=None):
+    """Gráficos de la hoja cuya esquina cae en el rango que se imprime."""
+    if rect is None:
+        return list(sheet.charts)
+    r1, c1, r2, c2 = rect
+    return [ch for ch in sheet.charts if r1 <= ch["anchor"][0] <= r2 and c1 <= ch["anchor"][1] <= c2
+            or (ch["ref"][0] >= r1 and ch["ref"][2] <= r2 and ch["ref"][1] >= c1 and ch["ref"][3] <= c2)]
+
+
+def chart_image(wb, sheet, ch, k=3):
+    from .charts import draw_chart
+    w, h = int(ch.get("w", 480)), int(ch.get("h", 288))
+    img = QImage(w * k, h * k, QImage.Format_RGB32)
+    img.fill(QColor("white"))
+    p = QPainter(img)
+    p.scale(k, k)
+    cats, series = X.chart_data(wb, sheet, ch["ref"])
+    draw_chart(p, QRectF(0, 0, w, h), ch["kind"], ch.get("title", ""), cats, series, 1.0)
+    p.end()
+    return img
+
+
 def page_layout(landscape=False, paper="A4"):
     size = QPageSize(QPageSize.A4 if paper == "A4" else QPageSize.Letter)
     return QPageLayout(size, QPageLayout.Landscape if landscape else QPageLayout.Portrait,
@@ -204,7 +233,12 @@ def render(wb, sheet, device, rect=None, landscape=False, fit_width=True, gridli
     doc = QTextDocument()
     doc.setDocumentMargin(0)
     doc.setDefaultFont(QFont("Calibri", 11))
-    doc.setHtml(sheet_html(wb, sheet, rect, gridlines))
+    body = sheet_html(wb, sheet, rect, gridlines)
+    for i, ch in enumerate(charts_in(sheet, rect)):    # los gráficos van debajo de la tabla
+        doc.addResource(QTextDocument.ImageResource, QUrl(f"chart://{i}"), chart_image(wb, sheet, ch))
+        body += (f'<p style="margin-top:12px"><img src="chart://{i}" width="{int(ch.get("w", 480))}" '
+                 f'height="{int(ch.get("h", 288))}"></p>')
+    doc.setHtml(body)
     full = device.pageLayout().fullRectPixels(device.resolution())
     mm = device.resolution() / 25.4
     avail_w = full.width() - 2 * margins_mm * mm

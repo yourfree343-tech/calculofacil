@@ -5,11 +5,14 @@
 - La selección se marca con un velo y un borde; abajo a la derecha está el controlador de relleno.
 - Al escribir una fórmula, un clic en otra celda (o arrastrar) mete su referencia.
 """
-from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen
+from PySide6.QtCore import (QAbstractTableModel, QEvent, QModelIndex, QPoint, QPointF, QRect, QSize, Qt, QTimer,
+                            Signal)
+from PySide6.QtGui import (QBrush, QColor, QContextMenuEvent, QFont, QFontMetrics, QKeySequence, QMouseEvent,
+                           QPainter, QPen, QPolygon)
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLineEdit, QStyle, QStyledItemDelegate,
                                QTableView)
 
+from . import extras as X
 from . import formula as F
 from .functions import Err
 from .numfmt import format_value
@@ -24,11 +27,12 @@ BASE_FONT = ("Calibri", 11)
 
 
 class CellView:
-    __slots__ = ("text", "color", "style", "value", "is_num")
+    __slots__ = ("text", "color", "style", "value", "is_num", "cf")
 
-    def __init__(self, text, color, style, value):
+    def __init__(self, text, color, style, value, cf=None):
         self.text, self.color, self.style, self.value = text, color, style, value
         self.is_num = isinstance(value, float) and not isinstance(value, bool)
+        self.cf = cf          # formato condicional que se cumple: fill, color, bar
 
 
 class SheetModel(QAbstractTableModel):
@@ -39,6 +43,7 @@ class SheetModel(QAbstractTableModel):
         super().__init__()
         self.wb, self.sheet = wb, sheet
         self.cache = {}
+        self.cond_cache = X.CondCache()
         self.failed = None         # (fila, columna, texto) de la última fórmula que no se entendió
         self.rows, self.cols = self._wanted()
         wb.changed.connect(self._changed)
@@ -73,13 +78,21 @@ class SheetModel(QAbstractTableModel):
         if role == Qt.EditRole:
             return self.wb.input_text(self.sheet, r, c)
         if role == Qt.ToolTipRole:
+            note = self.sheet.notes.get((r, c))
             v = self.view(r, c).value
-            if isinstance(v, Err):
-                return _ERROR_HELP.get(v.code)
+            err = _ERROR_HELP.get(v.code) if isinstance(v, Err) else None
+            return "\n\n".join(x for x in (note, err) if x) or None
         return None
 
     def setData(self, index, value, role=Qt.EditRole):
         if role != Qt.EditRole or not index.isValid():
+            return False
+        ok, items = X.list_accepts(self.wb, self.sheet, index.row(), index.column(), value or "")
+        if not ok:
+            self.failed = (index.row(), index.column(), value)
+            shown = ", ".join(items[:12]) + ("…" if len(items) > 12 else "")
+            self.error.emit(f"Esta celda tiene una lista desplegable y «{value}» no está en ella.\n\n"
+                            f"Valores permitidos: {shown}")
             return False
         try:
             self.wb.set_input(self.sheet, index.row(), index.column(), value)
@@ -100,7 +113,8 @@ class SheetModel(QAbstractTableModel):
             else:
                 val = self.wb.value(self.sheet, r, c)
                 text, color = format_value(val, cell.style.fmt)
-                v = CellView(text, color, cell.style, val)
+                cf = X.cond_eval(self.wb, self.sheet, r, c, val, self.cond_cache) if self.sheet.cond else None
+                v = CellView(text, color, cell.style, val, cf)
             self.cache[key] = v
         return v
 
@@ -108,9 +122,11 @@ class SheetModel(QAbstractTableModel):
         if sheet is not None and sheet is not self.sheet:
             # las fórmulas de esta hoja pueden depender de la otra
             self.cache.clear()
+            self.cond_cache.clear()
             self.dataChanged.emit(self.index(0, 0), self.index(self.rows - 1, self.cols - 1))
             return
         self.cache.clear()
+        self.cond_cache.clear()
         self.ensure_size()
         self.dataChanged.emit(self.index(0, 0), self.index(self.rows - 1, self.cols - 1))
         if rect is None:
@@ -141,14 +157,14 @@ _ERROR_HELP = {
 
 
 # ================================================================ pintar celdas
-def cell_font(style, base=None):
+def cell_font(style, base=None, zoom=1.0):
     f = QFont(base) if base else QFont(*BASE_FONT)
     if style is None:
         return f
     if style.font:
         f.setFamily(style.font)
     if style.size:
-        f.setPointSizeF(style.size)
+        f.setPointSizeF(max(1.0, style.size * zoom))
     f.setBold(style.bold)
     f.setItalic(style.italic)
     f.setUnderline(style.underline)
@@ -171,8 +187,17 @@ class CellDelegate(QStyledItemDelegate):
         st = cv.style
         p.save()
         # fondo
-        if st is not None and st.fill:
+        cf = cv.cf
+        if cf and cf.get("fill"):
+            p.fillRect(rect, QColor(cf["fill"]))
+        elif st is not None and st.fill:
             p.fillRect(rect, QColor(st.fill))
+        if cf and cf.get("bar"):
+            frac, col = cf["bar"]
+            bar = QRect(rect.x() + 2, rect.y() + 3, int((rect.width() - 4) * frac), rect.height() - 6)
+            c1 = QColor(col)
+            c1.setAlpha(150)
+            p.fillRect(bar, c1)
         # cuadrícula (abajo y a la derecha), salvo donde pasa texto desbordado
         over = self._overflow_for(model, r, c)
         if view.gridlines:
@@ -192,6 +217,21 @@ class CellDelegate(QStyledItemDelegate):
         # bordes de la celda
         if st is not None and any(st.borders):
             self._borders(p, rect, st.borders)
+        sheet = model.sheet
+        # nota: triángulo rojo arriba a la derecha
+        if sheet.notes and (r, c) in sheet.notes:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#d32f2f"))
+            tr = rect.topRight()
+            p.drawPolygon(QPolygon([QPoint(tr.x() - 6, tr.y() + 1), QPoint(tr.x(), tr.y() + 1),
+                                    QPoint(tr.x(), tr.y() + 7)]))
+        # botón del filtro en la fila de títulos
+        f = sheet.filter
+        if f and r == f["rect"][0] and f["rect"][1] <= c <= f["rect"][3]:
+            _drop_button(p, view.button_rect(rect), active=c in f["crit"])
+        # flecha de la lista desplegable en la celda actual
+        if sheet.lists and view.is_current(r, c) and X.list_at(sheet, r, c) is not None:
+            _drop_button(p, view.button_rect(rect), active=False)
         # selección
         if opt.state & QStyle.State_Selected and not view.is_current(r, c):
             p.fillRect(rect, SEL_FILL)
@@ -199,9 +239,9 @@ class CellDelegate(QStyledItemDelegate):
 
     def _draw_text(self, p, cv, rect, clip, extended=None):
         st = cv.style
-        font = cell_font(st, self.view.font_base)
+        font = cell_font(st, self.view.font_base, self.view.zoom)
         p.setFont(font)
-        color = cv.color or (st.color if st is not None else None) or "#000000"
+        color = (cv.cf or {}).get("color") or cv.color or (st.color if st is not None else None) or "#000000"
         if isinstance(cv.value, Err):
             color = "#c0392b"
         p.setPen(QColor(color))
@@ -276,7 +316,7 @@ class CellDelegate(QStyledItemDelegate):
         hit = self.view.extent_cache.get(key)
         if hit is not None:
             return hit
-        fm = QFontMetrics(cell_font(st, self.view.font_base))
+        fm = QFontMetrics(cell_font(st, self.view.font_base, self.view.zoom))
         need = fm.horizontalAdvance(cv.text) + 6
         view = self.view
         width = view.columnWidth(c)
@@ -331,6 +371,9 @@ class CellDelegate(QStyledItemDelegate):
 
     # ---------------------------------------------------------------- editar
     def createEditor(self, parent, opt, index):
+        ov = self.view.overlay_for(index.row(), index.column())
+        if ov is not None:            # celda inmovilizada: el editor va encima de la parte fija
+            parent = ov.viewport()
         ed = CellEditor(parent, self.view)
         ed.preset = self.view.edit_preset()
         ed.enter_mode = getattr(self.view, "_enter_mode", False)
@@ -345,7 +388,7 @@ class CellDelegate(QStyledItemDelegate):
         elif not editor.text():
             editor.setText(index.data(Qt.EditRole) or "")
         st = index.model().view(index.row(), index.column()).style
-        editor.setFont(cell_font(st, self.view.font_base))
+        editor.setFont(cell_font(st, self.view.font_base, self.view.zoom))
         QTimer.singleShot(0, lambda: _cursor_end(editor))
 
     def setModelData(self, editor, model, index):
@@ -353,6 +396,8 @@ class CellDelegate(QStyledItemDelegate):
 
     def updateEditorGeometry(self, editor, opt, index):
         r = self.view.span_rect(index.row(), index.column())
+        if editor.parentWidget() is not self.view.viewport():
+            r = r.translated(editor.parentWidget().mapFrom(self.view.viewport(), QPoint(0, 0)))
         fm = QFontMetrics(editor.font())
         w = max(r.width(), min(fm.horizontalAdvance(editor.text()) + 24, self.view.viewport().width() - r.x()))
         editor.setGeometry(QRect(r.x(), r.y(), w, max(r.height(), fm.height() + 6)))
@@ -390,6 +435,18 @@ class CellDelegate(QStyledItemDelegate):
                 self.view.move_after_edit(*d)
                 return True
         return super().eventFilter(editor, e)
+
+
+def _drop_button(p, r, active):
+    p.save()
+    p.setPen(QPen(QColor("#9aa0a6"), 1))
+    p.setBrush(QColor("#e8f3ec") if active else QColor("#f6f7f8"))
+    p.drawRect(r.adjusted(0, 0, -1, -1))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#217346") if active else QColor("#444"))
+    cx, cy = r.center().x(), r.center().y()
+    p.drawPolygon(QPolygon([QPoint(cx - 3, cy - 1), QPoint(cx + 4, cy - 1), QPoint(cx, cy + 3)]))
+    p.restore()
 
 
 def _cursor_end(editor):
@@ -465,11 +522,21 @@ class GridView(QTableView):
     fillRequested = Signal(tuple, tuple)        # origen, destino
     contextRequested = Signal(QPoint)
     headerContext = Signal(int, int, QPoint)     # eje, índice, posición
+    filterRequested = Signal(int, QPoint)        # columna, posición del menú
+    listRequested = Signal(int, int, QPoint)     # fila, columna, posición del menú
+    chartEditRequested = Signal(int)             # índice del gráfico en la hoja
+    zoomChanged = Signal(int)
+    is_part = False                              # True en las partes inmovilizadas (FrozenPart)
 
     def __init__(self, model):
         super().__init__()
         self.setObjectName("grid")
         self.font_base = QFont(*BASE_FONT)
+        self.zoom = 1.0
+        self.overlays = {}         # partes inmovilizadas: «top», «left», «corner»
+        self._frozen = None        # (filas, columnas) inmovilizadas
+        self.chart_widgets = []
+        self._charts_src = None
         self.gridlines = True
         self.extent_cache = {}
         self._spans = {}
@@ -545,19 +612,28 @@ class GridView(QTableView):
             s = self.sheet
             self.extent_cache.clear()
             hh, vh = self.horizontalHeader(), self.verticalHeader()
+            z = max(0.25, min(4.0, (getattr(s, "zoom", 100) or 100) / 100))
+            if z != self.zoom or hh.defaultSectionSize() != round(DEFAULT_COL_W * z):
+                self.zoom = z
+                self.font_base = QFont(BASE_FONT[0])
+                self.font_base.setPointSizeF(BASE_FONT[1] * z)
+                hh.setDefaultSectionSize(round(DEFAULT_COL_W * z))
+                vh.setDefaultSectionSize(round(DEFAULT_ROW_H * z))
+                self._custom_cols |= set(range(min(self.model().cols, 400)))   # que se repongan todas
+                self._custom_rows |= set(range(min(self.model().rows, 2000)))
             for c in self._custom_cols - set(s.col_widths):
                 if c < self.model().cols:
-                    hh.resizeSection(c, DEFAULT_COL_W)
+                    hh.resizeSection(c, round(DEFAULT_COL_W * z))
             for r in self._custom_rows - set(s.row_heights):
                 if r < self.model().rows:
-                    vh.resizeSection(r, DEFAULT_ROW_H)
+                    vh.resizeSection(r, round(DEFAULT_ROW_H * z))
             self.model().ensure_size(max(s.row_heights, default=0) + 1, max(s.col_widths, default=0) + 1)
             for c, w in s.col_widths.items():
-                if hh.sectionSize(c) != w:
-                    hh.resizeSection(c, w)
+                if hh.sectionSize(c) != round(w * z):
+                    hh.resizeSection(c, round(w * z))
             for r, h in s.row_heights.items():
-                if vh.sectionSize(r) != h:
-                    vh.resizeSection(r, h)
+                if vh.sectionSize(r) != round(h * z):
+                    vh.resizeSection(r, round(h * z))
             self._custom_cols, self._custom_rows = set(s.col_widths), set(s.row_heights)
             for c in range(self.model().cols):
                 hidden = c in s.hidden_cols
@@ -575,15 +651,204 @@ class GridView(QTableView):
                 self._spans = new
         finally:
             self._applying = False
+        if not self.is_part:
+            self._update_frozen()
+            self.place_charts()
         self.viewport().update()
 
     def has_span(self, r, c):
         return self.rowSpan(r, c) > 1 or self.columnSpan(r, c) > 1
 
+    # ---------------------------------------------------------------- posiciones (con paneles inmovilizados)
+    def colx(self, c):
+        if self._frozen and c < self._frozen[1]:
+            return self.horizontalHeader().sectionPosition(c)
+        return self.columnViewportPosition(c)
+
+    def rowy(self, r):
+        if self._frozen and r < self._frozen[0]:
+            return self.verticalHeader().sectionPosition(r)
+        return self.rowViewportPosition(r)
+
+    def frozen_size(self):
+        """(ancho, alto) en píxeles de la parte inmovilizada."""
+        if not self._frozen:
+            return 0, 0
+        fr, fc = self._frozen
+        hh, vh = self.horizontalHeader(), self.verticalHeader()
+        fx = hh.sectionPosition(fc) if 0 < fc < hh.count() else 0
+        fy = vh.sectionPosition(fr) if 0 < fr < vh.count() else 0
+        return fx, fy
+
+    def overlay_for(self, r, c):
+        if not self._frozen or self.is_part:
+            return None
+        fr, fc = self._frozen
+        key = ("corner" if c < fc else "top") if r < fr else ("left" if c < fc else None)
+        return self.overlays.get(key) if key else None
+
+    @staticmethod
+    def _section_at(h, x, n):
+        for i in range(min(n, h.count())):
+            if h.isSectionHidden(i):
+                continue
+            pos = h.sectionPosition(i)
+            if pos <= x < pos + h.sectionSize(i):
+                return i
+        return -1
+
+    def indexAt(self, pos):
+        if self._frozen and not self.is_part:
+            fr, fc = self._frozen
+            fx, fy = self.frozen_size()
+            if pos.x() < fx or pos.y() < fy:
+                hh, vh = self.horizontalHeader(), self.verticalHeader()
+                c = self._section_at(hh, pos.x(), fc) if pos.x() < fx else hh.logicalIndexAt(pos.x())
+                r = self._section_at(vh, pos.y(), fr) if pos.y() < fy else vh.logicalIndexAt(pos.y())
+                if r < 0 or c < 0:
+                    return QModelIndex()
+                return self.model().index(r, c)
+        return super().indexAt(pos)
+
+    def visualRect(self, index):
+        if self._frozen and not self.is_part and index.isValid() and \
+                (index.row() < self._frozen[0] or index.column() < self._frozen[1]):
+            r, c = index.row(), index.column()
+            return QRect(self.colx(c), self.rowy(r), self.columnWidth(c), self.rowHeight(r))
+        return super().visualRect(index)
+
+    def scrollTo(self, index, hint=QAbstractItemView.EnsureVisible):
+        if not (self._frozen and not self.is_part and index.isValid()):
+            return super().scrollTo(index, hint)
+        fr, fc = self._frozen
+        r, c = index.row(), index.column()
+        hs, vs = self.horizontalScrollBar(), self.verticalScrollBar()
+        if r < fr and c < fc:
+            return
+        keep_h, keep_v = hs.value(), vs.value()
+        super().scrollTo(index, hint)
+        if r < fr:
+            vs.setValue(keep_v)
+        if c < fc:
+            hs.setValue(keep_h)
+        fx, fy = self.frozen_size()
+        if r >= fr:
+            y = self.rowViewportPosition(r)
+            if y < fy:
+                vs.setValue(vs.value() - (fy - y))
+        if c >= fc:
+            x = self.columnViewportPosition(c)
+            if x < fx:
+                hs.setValue(hs.value() - (fx - x))
+
+    def _update_frozen(self):
+        fz = self.sheet.freeze
+        fz = (int(fz[0]), int(fz[1])) if fz and (fz[0] or fz[1]) else None
+        self._frozen = fz
+        want = set()
+        if fz:
+            want = {"top", "left", "corner"} if fz[0] and fz[1] else ({"top"} if fz[0] else {"left"})
+        for k in list(self.overlays):
+            if k not in want:
+                ov = self.overlays.pop(k)
+                ov.hide()
+                ov.deleteLater()
+        for k in want:
+            if k not in self.overlays:
+                ov = FrozenPart(self, k)
+                self.overlays[k] = ov
+                if k == "top":
+                    self.horizontalScrollBar().valueChanged.connect(ov.horizontalScrollBar().setValue)
+                elif k == "left":
+                    self.verticalScrollBar().valueChanged.connect(ov.verticalScrollBar().setValue)
+                ov.show()
+            else:
+                self.overlays[k].apply_layout()
+        self._place_overlays()
+
+    def _place_overlays(self):
+        if not self.overlays:
+            return
+        hh, vh = self.horizontalHeader(), self.verticalHeader()
+        vp = self.viewport().geometry()
+        vw = vh.width() if vh.isVisible() else 0
+        hhh = hh.height() if hh.isVisible() else 0
+        fx, fy = self.frozen_size()
+        fx, fy = min(fx, vp.width()), min(fy, vp.height())
+        for k, ov in self.overlays.items():
+            ov.verticalHeader().setFixedWidth(vh.width())
+            ov.horizontalHeader().setFixedHeight(hh.height())
+            if k == "top":
+                g = QRect(vp.x() - vw, vp.y(), vp.width() + vw, fy)
+            elif k == "left":
+                g = QRect(vp.x(), vp.y() - hhh, fx, vp.height() + hhh)
+            else:
+                g = QRect(vp.x() - vw, vp.y() - hhh, fx + vw, fy + hhh)
+            if ov.geometry() != g:
+                ov.setGeometry(g)
+            ov.raise_()
+            ov.horizontalScrollBar().setValue(self.horizontalScrollBar().value() if k == "top" else 0)
+            ov.verticalScrollBar().setValue(self.verticalScrollBar().value() if k == "left" else 0)
+
+    def updateGeometries(self):
+        super().updateGeometries()
+        if not self.is_part:
+            self._place_overlays()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if not self.is_part:
+            self._place_overlays()
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        if not self.is_part:
+            for w in self.chart_widgets:
+                w.place()
+
+    def set_zoom(self, pct):
+        pct = int(max(25, min(400, pct)))
+        if pct == self.sheet.zoom:
+            return
+        self.sheet.zoom = pct
+        self.apply_layout()
+        for ov in self.overlays.values():
+            ov.apply_layout()
+        self.zoomChanged.emit(pct)
+
+    def button_rect(self, rect):
+        size = max(10, min(16, rect.height() - 2))
+        return QRect(rect.right() - size, rect.y() + (rect.height() - size) // 2, size, size)
+
+    # ---------------------------------------------------------------- gráficos
+    def place_charts(self):
+        if self.is_part:
+            return
+        charts = self.sheet.charts
+        if charts is not self._charts_src or len(self.chart_widgets) != len(charts):
+            from .charts import ChartWidget
+            for w in self.chart_widgets:
+                w.hide()
+                w.deleteLater()
+            self.chart_widgets = [ChartWidget(self, i) for i in range(len(charts))]
+            self._charts_src = charts
+            for w in self.chart_widgets:
+                w.show()
+        for w in self.chart_widgets:
+            w.place()
+
+    def book_changed(self, *_a):
+        self.place_charts()
+        self.charts_dirty()
+
+    def charts_dirty(self):
+        for w in self.chart_widgets:
+            w.refresh()
+
     def span_rect(self, r, c):
         rs, cs = self.rowSpan(r, c), self.columnSpan(r, c)
-        x = self.columnViewportPosition(c)
-        y = self.rowViewportPosition(r)
+        x = self.colx(c)
+        y = self.rowy(r)
         w = sum(self.columnWidth(k) for k in range(c, c + cs))
         h = sum(self.rowHeight(k) for k in range(r, r + rs))
         return QRect(x, y, w, h)
@@ -592,8 +857,16 @@ class GridView(QTableView):
         if self._applying:
             return
         self.extent_cache.clear()
-        self._pending_sizes[axis][i] = n
+        self._pending_sizes[axis][i] = max(1, round(n / self.zoom))
         self._size_timer.start()
+        for ov in self.overlays.values():          # que las partes inmovilizadas sigan igual
+            ov._applying = True
+            (ov.horizontalHeader() if axis == 1 else ov.verticalHeader()).resizeSection(i, n)
+            ov._applying = False
+        if not self.is_part:
+            self._place_overlays()
+            for w in self.chart_widgets:
+                w.place()
 
     def _commit_sizes(self):
         for axis in (0, 1):
@@ -619,7 +892,7 @@ class GridView(QTableView):
         for col in cols:
             w = self.best_width(col)
             if w:
-                self.wb.set_sizes(self.sheet, 1, [col], w)
+                self.wb.set_sizes(self.sheet, 1, [col], round(w / self.zoom))
 
     def best_width(self, c):
         m = self.model()
@@ -629,7 +902,7 @@ class GridView(QTableView):
                 continue
             cv = m.view(r, c)
             if cv.text:
-                fm = QFontMetrics(cell_font(cv.style, self.font_base))
+                fm = QFontMetrics(cell_font(cv.style, self.font_base, self.zoom))
                 best = max(best, fm.horizontalAdvance(cv.text) + 10)
         return min(best, 600) if best else 0
 
@@ -718,6 +991,17 @@ class GridView(QTableView):
         if k == Qt.Key_F2:
             self.start_edit(None, enter_mode=False)
             return
+        if k == Qt.Key_Down and mod & Qt.AltModifier:
+            r, c = self.current()
+            f = self.sheet.filter
+            br = self.button_rect(self.span_rect(r, c))
+            gp = self.viewport().mapToGlobal(br.bottomLeft())
+            if X.list_at(self.sheet, r, c) is not None:
+                self.listRequested.emit(r, c, gp)
+                return
+            if f and r == f["rect"][0] and f["rect"][1] <= c <= f["rect"][3]:
+                self.filterRequested.emit(c, gp)
+                return
         if k in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right) and mod & Qt.ControlModifier:
             self._jump(k, bool(mod & Qt.ShiftModifier))
             return
@@ -856,11 +1140,26 @@ class GridView(QTableView):
 
     def _handle_rect(self):
         r1, c1, r2, c2 = self.selected_rect()
-        x = self.columnViewportPosition(c2) + self.columnWidth(c2)
-        y = self.rowViewportPosition(r2) + self.rowHeight(r2)
+        x = self.colx(c2) + self.columnWidth(c2)
+        y = self.rowy(r2) + self.rowHeight(r2)
         return QRect(x - 4, y - 4, 8, 8)
 
     def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and not self._can_point() and self.state() != QAbstractItemView.EditingState:
+            pos = e.position().toPoint()
+            idx = self.indexAt(pos)
+            if idx.isValid():
+                r, c = idx.row(), idx.column()
+                br = self.button_rect(self.span_rect(r, c))
+                if br.contains(pos):
+                    f = self.sheet.filter
+                    gp = self.viewport().mapToGlobal(br.bottomLeft())
+                    if f and r == f["rect"][0] and f["rect"][1] <= c <= f["rect"][3]:
+                        self.filterRequested.emit(c, gp)
+                        return
+                    if self.is_current(r, c) and X.list_at(self.sheet, r, c) is not None:
+                        self.listRequested.emit(r, c, gp)
+                        return
         if e.button() == Qt.LeftButton and self._can_point():
             idx = self.indexAt(e.position().toPoint())
             if idx.isValid():
@@ -947,10 +1246,10 @@ class GridView(QTableView):
 
     # ---------------------------------------------------------------- pintar encima: selección, copia, referencias
     def rect_px(self, r1, c1, r2, c2):
-        x1 = self.columnViewportPosition(c1)
-        y1 = self.rowViewportPosition(r1)
-        x2 = self.columnViewportPosition(c2) + self.columnWidth(c2)
-        y2 = self.rowViewportPosition(r2) + self.rowHeight(r2)
+        x1 = self.colx(c1)
+        y1 = self.rowy(r1)
+        x2 = self.colx(c2) + self.columnWidth(c2)
+        y2 = self.rowy(r2) + self.rowHeight(r2)
         return QRect(x1, y1, x2 - x1, y2 - y1)
 
     def paintEvent(self, e):
@@ -984,5 +1283,92 @@ class GridView(QTableView):
             p.drawRect(self.rect_px(*rect).adjusted(1, 1, -2, -2))
         p.end()
 
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier and not self.is_part:
+            step = 10 if e.angleDelta().y() > 0 else -10
+            self.set_zoom(self.sheet.zoom + step)
+            return
+        super().wheelEvent(e)
+
     def sizeHint(self):
         return QSize(900, 600)
+
+
+class FrozenPart(GridView):
+    """Parte inmovilizada (filas de arriba, columnas de la izquierda o la esquina): otra vista del mismo modelo,
+    encima de la principal, que no se desplaza en su dirección. El ratón y el teclado los maneja la principal."""
+    is_part = True
+
+    def __init__(self, main, part):
+        super().__init__(main.model())
+        self.main, self.part = main, part
+        self.setParent(main)
+        self.setSelectionModel(main.selectionModel())
+        main.selectionModel().selectionChanged.connect(lambda *_: self.viewport().update())
+        main.selectionModel().currentChanged.connect(lambda *_: self.viewport().update())
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFrameShape(self.Shape.NoFrame)
+        if part == "top":
+            self.horizontalHeader().hide()
+        elif part == "left":
+            self.verticalHeader().hide()
+        self.headerContext.connect(main.headerContext)
+        self.apply_layout()
+
+    def scrollTo(self, index, hint=QAbstractItemView.EnsureVisible):
+        """La parte inmovilizada no se desplaza sola (la vista principal decide qué se ve)."""
+
+    def scrollContentsBy(self, dx, dy):
+        # solo se mueve en la dirección que sigue a la principal; en la otra se queda al principio
+        if self.part != "top":
+            dx = 0
+        if self.part != "left":
+            dy = 0
+        hs, vs = self.horizontalScrollBar(), self.verticalScrollBar()
+        if self.part != "top" and hs.value() != 0:
+            hs.setValue(0)
+        if self.part != "left" and vs.value() != 0:
+            vs.setValue(0)
+        if dx or dy:
+            super().scrollContentsBy(dx, dy)
+        else:
+            self.viewport().update()
+
+    def _fwd(self, e):
+        pos = self.main.viewport().mapFrom(self.viewport(), e.position().toPoint())
+        return QMouseEvent(e.type(), QPointF(pos), e.globalPosition(), e.button(), e.buttons(), e.modifiers())
+
+    def mousePressEvent(self, e):
+        self.main.setFocus()
+        self.main.mousePressEvent(self._fwd(e))
+
+    def mouseMoveEvent(self, e):
+        self.main.mouseMoveEvent(self._fwd(e))
+
+    def mouseReleaseEvent(self, e):
+        self.main.mouseReleaseEvent(self._fwd(e))
+
+    def mouseDoubleClickEvent(self, e):
+        self.main.mouseDoubleClickEvent(self._fwd(e))
+
+    def wheelEvent(self, e):
+        self.main.wheelEvent(e)
+
+    def contextMenuEvent(self, e):
+        pos = self.main.viewport().mapFrom(self.viewport(), e.pos())
+        self.main.contextMenuEvent(QContextMenuEvent(e.reason(), pos, e.globalPos()))
+
+    def paintEvent(self, e):
+        m = self.main
+        self.ref_marks, self.copy_rect, self._fill_drag = m.ref_marks, m.copy_rect, m._fill_drag
+        super().paintEvent(e)
+        p = QPainter(self.viewport())
+        p.setPen(QPen(QColor("#9aa0a6"), 1))
+        vp = self.viewport().rect()
+        if self.part in ("top", "corner"):
+            p.drawLine(vp.left(), vp.bottom(), vp.right(), vp.bottom())
+        if self.part in ("left", "corner"):
+            p.drawLine(vp.right(), vp.top(), vp.right(), vp.bottom())
+        p.end()

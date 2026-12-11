@@ -25,6 +25,10 @@ El programa busca actualizaciones al iniciarse (se puede desactivar en el menú 
 - **Hojas:** añadir, renombrar, duplicar, mover, eliminar y color de la pestaña.
 - Insertar y eliminar filas y columnas, ocultarlas, ordenar, buscar y reemplazar, pegado especial (solo valores,
   fórmulas o formato), autosuma, y suma, promedio y recuento de lo que seleccionas.
+- **Gráficos** (columnas, barras, líneas, áreas y circulares) que cambian solos con los datos.
+- **Formato condicional** (resaltar valores, duplicados, los N mayores, escalas de colores y barras de datos),
+  **filtros**, **listas desplegables** y **notas** en las celdas.
+- **Inmovilizar** filas y columnas, **zoom**, quitar duplicados, texto en columnas y buscar objetivo.
 - **Archivos:** abre y guarda Excel (.xlsx) y CSV; exporta a PDF e imprime.
 - Copia automática cada minuto: si el programa o el equipo se cierran de golpe, ofrece recuperar el libro.
 - Varios libros en pestañas, tema claro y oscuro:
@@ -32,9 +36,8 @@ El programa busca actualizaciones al iniciarse (se puede desactivar en el menú 
 ![CálculoFácil en tema oscuro](docs/captura_oscuro.png)
 
 ### Lo que todavía no hace
-Gráficos, imágenes, formato condicional, listas desplegables, filtros, tablas dinámicas, comentarios, macros y
-hojas .xls u .ods. Si un .xlsx tiene algo de esto, CálculoFácil lo avisa al abrirlo. Los paneles inmovilizados se
-conservan al guardar, pero todavía no se ven.
+Imágenes, tablas dinámicas, tablas con formato, macros, gráficos con datos de otra hoja y hojas .xls u .ods. Si un
+.xlsx tiene algo de esto, CálculoFácil lo avisa al abrirlo.
 
 ## Desarrollo
 Python 3.11 + PySide6 + openpyxl.
@@ -47,7 +50,8 @@ py -3.11 -m venv .venv
 
 - Compilar el programa y el instalador: `.venv\Scripts\python build.py` (necesita Inno Setup 6:
   `winget install JRSoftware.InnoSetup`).
-- Pruebas: `.venv\Scripts\python tests\prueba_auto.py <carpeta>` (debe terminar con `TODO OK`).
+- Pruebas: `.venv\Scripts\python tests\prueba_auto.py <carpeta>` y `tests\prueba_novedades.py <carpeta>` (las dos
+  deben terminar con `TODO OK`).
 
 ### Publicar una versión nueva
 1. Sube `__version__` en `calculofacil/__init__.py` y añade sus novedades en `NOVEDADES.md`.

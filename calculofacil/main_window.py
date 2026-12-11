@@ -12,11 +12,13 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QFileDialog, QFontComboBox, QFrame,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-                               QProgressDialog, QPushButton, QSizePolicy, QStackedWidget, QTabBar, QTabWidget,
+                               QProgressDialog, QPushButton, QSizePolicy, QSlider, QStackedWidget, QTabBar, QTabWidget,
                                QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import APP_NAME, SETTINGS, __publisher__, __version__, fileio, icons, theme, xlsxio
+from . import extras as X
 from . import formula as F
+from .datatools import DataToolsMixin
 from .dialogs import (FindDialog, FunctionDialog, NumberFormatDialog, PrintOptionsDialog, SizeDialog, SortDialog,
                       headers_for)
 from .grid import GridView, PointMixin, SheetModel
@@ -208,7 +210,7 @@ class BookView(QWidget):
 
 
 # ================================================================ ventana
-class MainWindow(QMainWindow):
+class MainWindow(DataToolsMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         ini = os.environ.get("CALCULOFACIL_INI")     # las pruebas usan un archivo aparte
@@ -247,6 +249,19 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self.status_stats = QLabel("")
         self.statusBar().addPermanentWidget(self.status_stats)
+        self.zoom_slider = QSlider(Qt.Horizontal)
+        self.zoom_slider.setRange(25, 400)
+        self.zoom_slider.setValue(100)
+        self.zoom_slider.setFixedWidth(120)
+        self.zoom_slider.setToolTip("Zoom (también Ctrl + rueda del ratón)")
+        self.zoom_slider.valueChanged.connect(self.set_zoom)
+        self.zoom_label = QPushButton("100 %")
+        self.zoom_label.setFlat(True)
+        self.zoom_label.setFixedWidth(56)
+        self.zoom_label.setToolTip("Elegir el zoom")
+        self.zoom_label.clicked.connect(self._zoom_menu)
+        self.statusBar().addPermanentWidget(self.zoom_slider)
+        self.statusBar().addPermanentWidget(self.zoom_label)
         self.statusBar().setSizeGripEnabled(False)
         self._stats_timer = QTimer(self, singleShot=True, interval=120, timeout=self._update_stats)
         self.apply_theme(self.theme_mode)
@@ -537,6 +552,12 @@ class MainWindow(QMainWindow):
         m.addAction(self.a_sum)
         m.addAction(A("Fecha de hoy", lambda: self.insert_now(False), "Ctrl+;"))
         m.addAction(A("Hora actual", lambda: self.insert_now(True), "Ctrl+Shift+;"))
+        m.addSeparator()
+        self.a_chart = A("Gráfico…", self.insert_chart, "Alt+F1", icon="chart",
+                         tip="Insertar un gráfico con los datos seleccionados")
+        m.addAction(self.a_chart)
+        self.a_note = A("Nota…", self.edit_note, "Shift+F2", icon="note", tip="Nota en la celda")
+        m.addAction(self.a_note)
         # ----- Formato
         m = mb.addMenu("&Formato")
         m.addAction(A("Formato de celdas…", self.format_cells, "Ctrl+1"))
@@ -591,6 +612,18 @@ class MainWindow(QMainWindow):
         sm.addAction(A("Mostrar columnas", lambda: self.hide(1, False)))
         self.a_clear_fmt = A("Borrar formato", lambda: self.clear("formats"), icon="clear")
         m.addAction(self.a_clear_fmt)
+        m.addSeparator()
+        cfm = self._submenu(m, "Formato condicional")
+        self.a_cond = A("Nueva regla…", self.cond_format, icon="cond", tip="Formato condicional")
+        cfm.addAction(self.a_cond)
+        cfm.addSeparator()
+        for kind, text in (("gt", "Resaltar mayores que…"), ("lt", "Resaltar menores que…"),
+                           ("dup", "Resaltar duplicados…"), ("top", "Los N mayores…"),
+                           ("scale", "Escala de colores…"), ("bar", "Barras de datos…")):
+            cfm.addAction(A(text, lambda k=kind: self.cond_format(k)))
+        cfm.addSeparator()
+        cfm.addAction(A("Quitar reglas de la selección", lambda: self.clear_cond(False)))
+        cfm.addAction(A("Quitar reglas de toda la hoja", lambda: self.clear_cond(True)))
         # ----- Datos
         m = mb.addMenu("&Datos")
         self.a_sort_az = A("Ordenar de menor a mayor", lambda: self.quick_sort(True), icon="sort_az",
@@ -600,6 +633,16 @@ class MainWindow(QMainWindow):
         m.addAction(self.a_sort_az)
         m.addAction(self.a_sort_za)
         m.addAction(A("Ordenar…", self.sort_dialog))
+        m.addSeparator()
+        self.a_filter = A("Filtro", self.toggle_filter, "Ctrl+Shift+L", icon="filter",
+                          tip="Poner o quitar el filtro (flechas en la fila de títulos)")
+        m.addAction(self.a_filter)
+        m.addAction(A("Ver todas las filas del filtro", self.clear_filter_crit))
+        m.addSeparator()
+        m.addAction(A("Quitar duplicados…", self.remove_duplicates))
+        m.addAction(A("Texto en columnas…", self.text_to_columns))
+        m.addAction(A("Lista desplegable…", self.data_list))
+        m.addAction(A("Buscar objetivo…", self.goal_seek))
         m.addSeparator()
         m.addAction(A("Volver a calcular", self.recalc, "F9"))
         # ----- Hoja
@@ -617,6 +660,17 @@ class MainWindow(QMainWindow):
         self.a_grid = A("Líneas de la cuadrícula", self.toggle_gridlines, checkable=True, needs_book=False)
         self.a_grid.setChecked(True)
         m.addAction(self.a_grid)
+        fm = self._submenu(m, "Inmovilizar")
+        fm.addAction(A("Inmovilizar la fila superior", lambda: self.freeze("row")))
+        fm.addAction(A("Inmovilizar la primera columna", lambda: self.freeze("col")))
+        fm.addAction(A("Inmovilizar arriba y a la izquierda de la celda actual", lambda: self.freeze("cell")))
+        fm.addSeparator()
+        fm.addAction(A("Movilizar", lambda: self.freeze(None)))
+        zm = self._submenu(m, "Zoom")
+        zm.addAction(A("Acercar", lambda: self.step_zoom(1), "Ctrl+Alt+="))
+        zm.addAction(A("Alejar", lambda: self.step_zoom(-1), "Ctrl+Alt+-"))
+        zm.addAction(A("100 %", lambda: self.set_zoom(100), "Ctrl+Alt+0"))
+        m.addSeparator()
         tm = m.addMenu("Tema")
         self.theme_actions = {}
         g = QActionGroup(self)
@@ -661,7 +715,10 @@ class MainWindow(QMainWindow):
         for a in (self.a_row_add, self.a_row_del, self.a_col_add, self.a_col_del):
             tb.addAction(a)
         tb.addSeparator()
-        for a in (self.a_sort_az, self.a_sort_za, self.a_find):
+        for a in (self.a_sort_az, self.a_sort_za, self.a_filter, self.a_find):
+            tb.addAction(a)
+        tb.addSeparator()
+        for a in (self.a_chart, self.a_cond):
             tb.addAction(a)
         tb.addWidget(_spacer())
         self.theme_btn = QToolButton()
@@ -831,6 +888,7 @@ class MainWindow(QMainWindow):
         g.contextRequested.connect(lambda pos, g=g: self._cell_menu(g, pos))
         g.headerContext.connect(lambda axis, i, pos, g=g: self._header_menu(g, axis, i, pos))
         g.wb.changed.connect(lambda *_a, g=g: self._is_current(g) and self._after_change())
+        self.wire_tools(v, g)
 
     def _tab_changed(self, _i):
         if self.view is None:
@@ -910,6 +968,7 @@ class MainWindow(QMainWindow):
             bar.setCursorPosition(0)
             self._syncing = False
         self._sync_format()
+        self._sync_zoom()
         self._stats_timer.start()
 
     def _after_change(self):
@@ -1005,6 +1064,12 @@ class MainWindow(QMainWindow):
         if not bar.editing or v is None:
             return
         sheet, (r, c) = bar.edit_sheet, bar.edit_cell
+        ok, items = X.list_accepts(v.wb, sheet, r, c, bar.text())
+        if not ok:
+            QMessageBox.warning(self, APP, "Ese valor no está en la lista de la celda. Elige uno de estos:\n"
+                                + ", ".join(items[:20]))
+            bar.setFocus()
+            return
         try:
             v.wb.set_input(sheet, r, c, bar.text())
         except F.FormulaError as e:
@@ -1069,9 +1134,13 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle(APP)
         box.setIcon(QMessageBox.Warning)
-        box.setText("<b>Hay un problema con esta fórmula</b>")
-        box.setInformativeText(msg + "\n\nCorrígela, o pulsa Esc para dejar la celda como estaba. "
-                                     "Si no querías escribir una fórmula, empieza por un apóstrofo: '=")
+        if "lista desplegable" in msg:
+            box.setText("<b>Ese valor no está en la lista</b>")
+            box.setInformativeText(msg + "\n\nCorrígelo, o pulsa Esc para dejar la celda como estaba.")
+        else:
+            box.setText("<b>Hay un problema con esta fórmula</b>")
+            box.setInformativeText(msg + "\n\nCorrígela, o pulsa Esc para dejar la celda como estaba. "
+                                         "Si no querías escribir una fórmula, empieza por un apóstrofo: '=")
         box.exec()
 
     def _name_box_go(self):
@@ -1635,6 +1704,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.a_merge)
         m.addAction("Formato de celdas…").triggered.connect(self.format_cells)
+        self.tools_menu_entries(m, g)
         m.exec(pos)
 
     def _header_menu(self, g, axis, i, pos):
@@ -1881,6 +1951,8 @@ class MainWindow(QMainWindow):
     def _has_rich(wb):
         from .workbook import DEFAULT_STYLE
         for s in wb.sheets:
+            if s.charts or s.cond or s.lists or s.notes or s.filter:
+                return True
             for cell in s.cells.values():
                 if cell.formula is not None or cell.style != DEFAULT_STYLE:
                     return True
@@ -2097,6 +2169,9 @@ class MainWindow(QMainWindow):
                 ("Rellenar hacia abajo / derecha", "Ctrl+D / Ctrl+R"), ("Volver a calcular", "F9"),
                 ("", ""), ("Formato", ""), ("Formato de celdas", "Ctrl+1"),
                 ("Negrita / cursiva / subrayado", "Ctrl+B / Ctrl+I / Ctrl+U"), ("Porcentaje", "Ctrl+Mayús+5"),
+                ("", ""), ("Datos", ""), ("Poner o quitar el filtro", "Ctrl+Mayús+L"),
+                ("Abrir la lista o el filtro de la celda", "Alt+↓"), ("Gráfico", "Alt+F1"), ("Nota", "Mayús+F2"),
+                ("Zoom", "Ctrl + rueda, Ctrl+Alt+= / Ctrl+Alt+-"),
                 ("", ""), ("Libro", ""), ("Pegar solo valores", "Ctrl+Mayús+V"), ("Buscar / reemplazar", "Ctrl+F / Ctrl+H"),
                 ("Hoja nueva", "Mayús+F11"), ("Exportar a PDF", "Ctrl+Mayús+E"), ("Imprimir", "Ctrl+P")]
         html = "<table cellspacing='0' cellpadding='3'>"

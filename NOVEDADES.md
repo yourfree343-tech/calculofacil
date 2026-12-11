@@ -1,5 +1,18 @@
 # Novedades
 
+## 1.1.0
+- **Gráficos** de columnas, barras, líneas, áreas y circulares (Insertar › Gráfico, Alt+F1). Se mueven y se cambian
+  de tamaño con el ratón, cambian solos con los datos y salen en el PDF, al imprimir y en Excel.
+- **Formato condicional:** resaltar mayores, menores, entre, iguales, texto que contiene, duplicados y los N mayores;
+  escalas de colores y barras de datos.
+- **Filtro** (Ctrl+Mayús+L): flechas en la fila de títulos para elegir qué valores se ven, buscar y ordenar.
+- **Listas desplegables** en las celdas (escritas o tomadas de unas celdas); no dejan escribir otra cosa.
+- **Notas** en las celdas (Mayús+F2), con su marca roja en la esquina.
+- **Inmovilizar paneles:** la fila de arriba, la primera columna o lo que queda encima y a la izquierda de la celda.
+- **Zoom** del 25 al 400 % (barra de estado, Ctrl + rueda o Ctrl+Alt+= y Ctrl+Alt+-).
+- Datos: **quitar duplicados**, **texto en columnas** y **buscar objetivo**.
+- Todo esto se guarda en el .xlsx y se lee de los libros de Excel: ya no se avisa de que se pierde.
+
 ## 1.0.0
 Primera versión de CálculoFácil, hojas de cálculo:
 - Cuadrícula como la de Excel: escribir, Intro y Tab, F2, Ctrl + flechas, seleccionar filas y columnas, controlador de

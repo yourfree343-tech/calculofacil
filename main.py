@@ -34,6 +34,19 @@ def diagnostico(out):
             lines.append(f"{ext}: {os.path.getsize(pth)} bytes, A2={wb2.value(s2, 1, 0)!r}, "
                          f"B4={wb2.value(s2, 3, 1)!r}, avisos={w}")
             os.remove(pth)
+        from calculofacil import extras as X
+        s.charts = [{"kind": "col", "title": "Prueba", "ref": (0, 0, 2, 1), "anchor": (0, 3), "w": 400, "h": 240}]
+        X.add_rule(wb, s, {"rect": (0, 1, 2, 1), "kind": "gt", "v1": "5", "fill": "#ffc7ce"})
+        X.set_list(wb, s, (8, 0, 8, 0), ["Sí", "No"])
+        X.set_note(wb, s, 0, 0, "Nota")
+        X.set_filter(wb, s, (0, 0, 2, 1))
+        pth = os.path.join(folder, "extras.xlsx")
+        fileio.save_file(wb, pth)
+        wb3, w3 = fileio.open_file(pth)
+        s3 = wb3.sheets[0]
+        lines.append(f"Gráficos, reglas, listas, notas y filtro: {len(s3.charts)} {len(s3.cond)} {len(s3.lists)} "
+                     f"{len(s3.notes)} {bool(s3.filter)} (esperado 1 1 1 1 True), avisos={w3}")
+        os.remove(pth)
         pdf = os.path.join(folder, "diag.pdf")
         n = fileio.export_pdf(wb, s, pdf)
         lines.append(f"PDF: {n} página(s), {os.path.getsize(pdf)} bytes")

@@ -66,6 +66,12 @@ class Sheet:
         self.hidden_cols = frozenset()
         self.freeze = None           # (fila, columna) de la primera celda que se mueve, o None
         self.tab_color = None
+        self.charts = []             # dicts: kind, ref (r1, c1, r2, c2), title, anchor (fila, col), w, h (px)
+        self.cond = []               # reglas de formato condicional (dicts, ver extras.py)
+        self.lists = []              # listas desplegables: dicts con rect e items (o source = «A1:A5»)
+        self.notes = {}              # (fila, col) → texto de la nota
+        self.filter = None           # autofiltro: {"rect": (r1, c1, r2, c2), "crit": {col: frozenset(textos)}}
+        self.zoom = 100
         self._extent = None
 
     def extent(self):
@@ -664,6 +670,60 @@ class Workbook(QObject):
                     self.set_attr(sheet, "merges", ms)
         self.commit(sheet, None)
 
+    def _shift_extras(self, sheet, axis, at, count, mv):
+        """Mueve gráficos, reglas, listas, notas y filtro al insertar o borrar filas o columnas."""
+        def rect(rc):
+            r1, c1, r2, c2 = rc
+            lo, hi = (r1, r2) if axis == 0 else (c1, c2)
+            if count > 0:
+                nlo = lo + count if lo >= at else lo
+                nhi = hi + count if hi >= at else hi
+            else:
+                keep = [mv(i) for i in range(lo, hi + 1) if mv(i) is not None]
+                if not keep:
+                    return None
+                nlo, nhi = min(keep), max(keep)
+            return (nlo, c1, nhi, c2) if axis == 0 else (r1, nlo, r2, nhi)
+
+        def pos(rc):
+            r, c = rc
+            k = mv(r if axis == 0 else c)
+            if k is None:
+                k = at
+            return (k, c) if axis == 0 else (r, k)
+        if sheet.charts:
+            out = []
+            for ch in sheet.charts:
+                nr = rect(ch["ref"])
+                if nr is not None:
+                    out.append(dict(ch, ref=nr, anchor=pos(ch["anchor"])))
+            self.set_attr(sheet, "charts", out)
+        for attr in ("cond", "lists"):
+            items = getattr(sheet, attr)
+            if items:
+                out = []
+                for it in items:
+                    nr = rect(it["rect"])
+                    if nr is not None:
+                        out.append(dict(it, rect=nr))
+                self.set_attr(sheet, attr, out)
+        if sheet.notes:
+            out = {}
+            for (r, c), t in sheet.notes.items():
+                k = mv(r if axis == 0 else c)
+                if k is not None:
+                    out[(k, c) if axis == 0 else (r, k)] = t
+            self.set_attr(sheet, "notes", out)
+        if sheet.filter:
+            nr = rect(sheet.filter["rect"])
+            if nr is None:
+                self.set_attr(sheet, "filter", None)
+            else:
+                crit = sheet.filter["crit"]
+                if axis == 1:
+                    crit = {mv(k): v for k, v in crit.items() if mv(k) is not None}
+                self.set_attr(sheet, "filter", {"rect": nr, "crit": crit})
+
     def paste_values_grid(self, sheet, r, c, rows):
         """Pega texto de otro programa (filas de celdas en texto)."""
         self.begin("Pegar")
@@ -787,6 +847,7 @@ class Workbook(QObject):
             if m[0] != m[2] or m[1] != m[3]:
                 ms.append(m)
         self.set_attr(sheet, "merges", ms)
+        self._shift_extras(sheet, axis, at, count, mv)
         self.commit(sheet, None)
 
     def set_sizes(self, sheet, axis, indexes, px):
@@ -922,6 +983,12 @@ class Workbook(QObject):
         s.col_widths, s.row_heights = dict(src.col_widths), dict(src.row_heights)
         s.merges = list(src.merges)
         s.hidden_rows, s.hidden_cols, s.freeze = src.hidden_rows, src.hidden_cols, src.freeze
+        s.charts = [dict(ch) for ch in src.charts]
+        s.cond = [dict(x) for x in src.cond]
+        s.lists = [dict(x) for x in src.lists]
+        s.notes = dict(src.notes)
+        s.filter = dict(src.filter) if src.filter else None
+        s.zoom = src.zoom
         sheets = list(self.sheets)
         sheets.insert(idx + 1, s)
         self.begin("Duplicar hoja")

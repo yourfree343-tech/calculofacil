@@ -7,6 +7,7 @@ import warnings
 from dataclasses import replace
 
 from . import formula as F
+from . import xlsxextras as XX
 from .functions import ERR_ES, FUNCS, XLFN, Err, to_serial
 from .workbook import DEFAULT_STYLE, Cell, Sheet, Style, Workbook
 
@@ -105,9 +106,14 @@ def read_xlsx(data):
     for ws in xl.worksheets:
         s = Sheet(ws.title)
         cells = {}
+        cell_notes = {}
         for row in ws.iter_rows():
             for cell in row:
                 v = cell.value
+                if cell.comment is not None:
+                    t = XX.read_note(cell)
+                    if t:
+                        cell_notes[(cell.row - 1, cell.column - 1)] = t
                 st = _style(cell, theme, style_cache) if cell.has_style else DEFAULT_STYLE
                 if v is None:
                     if st != DEFAULT_STYLE:
@@ -143,11 +149,10 @@ def read_xlsx(data):
                 else:
                     value = str(v)
                 cells[(cell.row - 1, cell.column - 1)] = Cell(value, formula, st)
-                if cell.comment is not None:
-                    notes.add("comentarios")
                 if cell.hyperlink is not None:
                     notes.add("vínculos")
         s.cells = cells
+        s.notes = cell_notes
         # anchos y altos
         widths, hidden_cols = {}, set()
         for key, dim in ws.column_dimensions.items():
@@ -181,22 +186,15 @@ def read_xlsx(data):
         except Exception:
             pass
         sheets.append(s)
+        try:
+            XX.read_extras(ws, s, notes)
+        except Exception:
+            notes.add("gráficos, reglas o filtros que no se han podido leer")
         # avisos de lo que no se conserva
-        if getattr(ws, "_charts", None):
-            notes.add("gráficos")
         if getattr(ws, "_images", None):
             notes.add("imágenes")
-        try:
-            if len(ws.conditional_formatting):
-                notes.add("formato condicional")
-        except TypeError:
-            pass
-        if ws.data_validations and ws.data_validations.dataValidation:
-            notes.add("listas desplegables y validación de datos")
         if getattr(ws, "_pivots", None):
             notes.add("tablas dinámicas")
-        if ws.auto_filter and ws.auto_filter.ref:
-            notes.add("filtros")
         if getattr(ws, "tables", None) and len(ws.tables):
             notes.add("tablas con formato")
         if ws.protection and ws.protection.sheet:
@@ -356,6 +354,7 @@ def write_xlsx(wb):
             ws.merge_cells(start_row=r1 + 1, start_column=c1 + 1, end_row=r2 + 1, end_column=c2 + 1)
         if s.freeze:
             ws.freeze_panes = F.cell_name(*s.freeze)
+        XX.write_extras(ws, s, wb, xl)
         if s.tab_color:
             ws.sheet_properties.tabColor = s.tab_color[1:].upper()
     if not xl.worksheets:

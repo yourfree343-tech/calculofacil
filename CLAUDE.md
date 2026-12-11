@@ -10,6 +10,9 @@ iconos, actualizador, instalador). Toda la interfaz va en español. Python 3.11 
 - Pruebas: `tests\prueba_auto.py <carpeta>` (sin pantalla; `PYTHONIOENCODING=utf-8`). Debe terminar con `TODO OK`.
   Usa `CALCULOFACIL_INI` (ajustes) y cambia `LOCALAPPDATA` (recuperación) para no tocar lo real.
 - Las capturas en modo offscreen salen sin letras: para ver la interfaz real abre la ventana y usa `grab()`.
+- `tests\prueba_novedades.py <carpeta>`: lo de la 1.1 (gráficos, formato condicional, listas, notas, filtro, quitar
+  duplicados, texto en columnas, buscar objetivo, inmovilizar, zoom y guardarlo en .xlsx). Debe terminar con `TODO OK`.
+  Los cuadros se contestan solos cambiando su `exec`.
 - Diagnóstico del .exe: `dist\CalculoFacil\CalculoFacil.exe --diagnostico salida.txt` (fórmulas, XLSX, CSV, PDF).
 - El .exe guarda los fallos en `%TEMP%\CalculoFacil-error.txt`.
 - Excel está instalado en este PC: para comprobar un .xlsx de verdad se puede abrir por COM (`Excel.Application`).
@@ -26,6 +29,17 @@ iconos, actualizador, instalador). Toda la interfaz va en español. Python 3.11 
   `PointMixin` (señalar celdas con el ratón al escribir una fórmula).
 - `main_window.py` (ventana, barra de fórmulas, hojas, portapapeles, recuperación en
   `%LOCALAPPDATA%\CalculoFacil\recuperacion`), `dialogs.py`.
+- `extras.py`: lo de la 1.1 sin interfaz (datos de gráficos, formato condicional, listas, notas, filtro, quitar
+  duplicados, texto en columnas, buscar objetivo). En `Sheet`: `charts`, `cond`, `lists`, `notes`, `filter`, `zoom`;
+  `Workbook._shift_extras` los mueve al insertar o borrar filas y columnas.
+- `charts.py` (`draw_chart` y `ChartWidget`, hijo del viewport), `tool_dialogs.py` (sus cuadros), `datatools.py`
+  (órdenes de la ventana, `DataToolsMixin`), `xlsxextras.py` (leerlo y escribirlo en el .xlsx).
+- Inmovilizar: `FrozenPart` son vistas encima de la principal que comparten modelo y selección; la principal corrige
+  `indexAt`, `visualRect` y `scrollTo`. Zoom: `apply_layout` escala tamaños y letras (lo guardado va sin zoom).
+- Conexiones de `wb.changed` a una vista: usa un método de la vista, no una lambda (si se borra la hoja, la lambda
+  sigue viva y revienta con «already deleted»).
+- Gráficos para Excel con openpyxl: hay que poner `x_axis.delete = False` y `y_axis.delete = False` (si no, Excel los
+  pinta sin ejes) y `overlay = False` en título y leyenda.
 - `theme.py` (acento verde), `icons.py`, `updater.py`: de la base común.
 
 ## Reglas del núcleo (no las rompas)

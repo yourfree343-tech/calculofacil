@@ -53,7 +53,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; GroupDescription: "Accesos directos:"
-Name: "xlsassoc"; Description: "Añadir {#MyAppName} a «Abrir con» para las hojas de cálculo (XLSX, CSV)"; GroupDescription: "Hojas de cálculo:"
+Name: "xlsassoc"; Description: "Añadir {#MyAppName} a «Abrir con» para las hojas de cálculo (XLSX, ODS, CSV)"; GroupDescription: "Hojas de cálculo:"
 
 [Files]
 Source: "..\dist\CalculoFacil\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -75,6 +75,7 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExe}"; ValueType: strin
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExe}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExe}"" ""%1"""; Tasks: xlsassoc
 Root: HKA; Subkey: "Software\Classes\.xlsx\OpenWithProgids"; ValueType: string; ValueName: "{#ProgId}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: xlsassoc
 Root: HKA; Subkey: "Software\Classes\.csv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgId}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: xlsassoc
+Root: HKA; Subkey: "Software\Classes\.ods\OpenWithProgids"; ValueType: string; ValueName: "{#ProgId}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: xlsassoc
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent

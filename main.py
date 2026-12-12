@@ -26,7 +26,7 @@ def diagnostico(out):
         res = [wb.value(s, r, 1) for r in (3, 4, 5)]
         lines.append(f"Fórmulas: {res} (esperado [25.0, '10/12/2026', 2.5])")
         folder = tempfile.mkdtemp()
-        for ext in (".xlsx", ".csv"):
+        for ext in (".xlsx", ".ods", ".csv"):
             pth = os.path.join(folder, "diag" + ext)
             fileio.save_file(wb, pth)
             wb2, w = fileio.open_file(pth)

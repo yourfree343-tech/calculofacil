@@ -1,4 +1,4 @@
-"""Abrir y guardar (XLSX y CSV), exportar a PDF e imprimir."""
+"""Abrir y guardar (XLSX, ODS y CSV), exportar a PDF e imprimir."""
 import csv
 import html
 import io
@@ -9,13 +9,14 @@ from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QImage, Q
                            QPdfWriter, QTextDocument)
 
 from . import extras as X
-from . import xlsxio
+from . import odsio, xlsxio
 from .numfmt import format_value, parse_input
 from .workbook import Cell, Sheet, Workbook
 
-OPEN_FILTER = ("Hojas de cálculo (*.xlsx *.xlsm *.csv *.txt);;Excel (*.xlsx *.xlsm);;CSV (*.csv *.txt);;"
-               "Todos los archivos (*.*)")
-SAVE_FILTERS = ["Libro de Excel (*.xlsx)", "CSV separado por punto y coma (*.csv)"]
+OPEN_FILTER = ("Hojas de cálculo (*.xlsx *.xlsm *.ods *.csv *.txt);;Excel (*.xlsx *.xlsm);;OpenDocument (*.ods);;"
+               "CSV (*.csv *.txt);;Todos los archivos (*.*)")
+SAVE_FILTERS = ["Libro de Excel (*.xlsx)", "Hoja de OpenDocument (*.ods)", "CSV separado por punto y coma (*.csv)"]
+SAVE_EXT = (".xlsx", ".ods", ".csv")
 
 
 class OpenError(Exception):
@@ -33,8 +34,13 @@ def open_file(path):
         data = f.read()
     if ext == ".xls" or data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         raise OpenError("Es un libro del Excel antiguo (.xls). Ábrelo en Excel y guárdalo como .xlsx.")
-    if ext == ".ods":
-        raise OpenError("CálculoFácil todavía no abre hojas .ods. Guárdala como .xlsx en LibreOffice.")
+    if ext == ".ods" or (data[:2] == b"PK" and odsio.MIME.encode() in data[:100]):
+        try:
+            return odsio.read_ods(data)
+        except Exception as e:
+            raise OpenError(f"La hoja OpenDocument está dañada o no se reconoce ({e}).")
+    if data[:2] == b"PK" and b"application/vnd.oasis.opendocument" in data[:100]:
+        raise OpenError("Es un archivo OpenDocument que no es una hoja de cálculo (texto, presentación…).")
     if ext in (".xlsx", ".xlsm") or data[:2] == b"PK":
         try:
             wb, warns = xlsxio.read_xlsx(data)
@@ -87,6 +93,8 @@ def save_file(wb, path, sheet_index=None):
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
         data = xlsxio.write_xlsx(wb)
+    elif ext == ".ods":
+        data = odsio.write_ods(wb)
     elif ext in (".csv", ".txt"):
         data = csv_text(wb, wb.sheets[wb.active if sheet_index is None else sheet_index]).encode("utf-8-sig")
     else:

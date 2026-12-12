@@ -410,7 +410,7 @@ class MainWindow(DataToolsMixin, QMainWindow):
         di = QLabel()
         di.setPixmap(icons.pixmap("drop", self.pal["muted"], 34))
         di.setAlignment(Qt.AlignCenter)
-        dt = QLabel("Arrastra aquí tus hojas de cálculo (Excel .xlsx o CSV)")
+        dt = QLabel("Arrastra aquí tus hojas de cálculo (Excel .xlsx, .ods o CSV)")
         dt.setObjectName("subtitle")
         dt.setAlignment(Qt.AlignCenter)
         dl.addWidget(di)
@@ -1926,8 +1926,10 @@ class MainWindow(DataToolsMixin, QMainWindow):
         ext = os.path.splitext(v.path)[1].lower()
         if ext == ".xlsm":
             return self.save_as(os.path.splitext(v.path)[0] + ".xlsx")
-        if ext not in (".xlsx", ".csv", ".txt"):
+        if ext not in (".xlsx", ".ods", ".csv", ".txt"):
             return self.save_as()
+        if ext == ".ods" and not self._ods_ok(v):
+            return False
         if ext in (".csv", ".txt") and (len(v.wb.sheets) > 1 or self._has_rich(v.wb)):
             box = QMessageBox(self)
             box.setWindowTitle(APP)
@@ -1946,6 +1948,30 @@ class MainWindow(DataToolsMixin, QMainWindow):
             if box.clickedButton() != b_keep:
                 return False
         return self._save_to(v, v.path)
+
+    def _ods_ok(self, v):
+        """Avisa de lo que el formato .ods de CálculoFácil no guarda; False si se cancela."""
+        from . import odsio
+        lost = odsio.lost_on_save(v.wb)
+        if not lost:
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle(APP)
+        box.setIcon(QMessageBox.Question)
+        names = ", ".join(lost[:-1]) + " y " + lost[-1] if len(lost) > 1 else lost[0]
+        box.setText(f"<b>En formato .ods no se guardan {names}.</b>")
+        box.setInformativeText("Si lo guardas como libro de Excel (.xlsx) se conserva todo, y también se abre en "
+                               "LibreOffice.")
+        b_x = box.addButton("Guardar como Excel…", QMessageBox.AcceptRole)
+        b_keep = box.addButton("Guardar en .ods", QMessageBox.DestructiveRole)
+        box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.setDefaultButton(b_x)
+        theme.fit_buttons(box)
+        box.exec()
+        if box.clickedButton() == b_x:
+            self.save_as(os.path.splitext(v.path or v.name)[0] + ".xlsx")
+            return False
+        return box.clickedButton() == b_keep
 
     @staticmethod
     def _has_rich(wb):
@@ -1967,7 +1993,7 @@ class MainWindow(DataToolsMixin, QMainWindow):
             base = os.path.splitext(v.path)[0] if v.path else os.path.join(self._last_dir(),
                                                                           os.path.splitext(v.name)[0])
             ext = os.path.splitext(v.path)[1].lower() if v.path else ".xlsx"
-            suggested = base + (".csv" if ext in (".csv", ".txt") else ".xlsx")
+            suggested = base + (".csv" if ext in (".csv", ".txt") else ".ods" if ext == ".ods" else ".xlsx")
         filters = fileio.SAVE_FILTERS
         sel_ext = os.path.splitext(suggested)[1].lower()
         sel = next((f for f in filters if f"*{sel_ext}" in f), filters[0])
@@ -1975,8 +2001,10 @@ class MainWindow(DataToolsMixin, QMainWindow):
         if not path:
             return False
         ext = os.path.splitext(path)[1].lower()
-        if ext not in (".xlsx", ".csv"):
-            path += ".csv" if "csv" in chosen.lower() else ".xlsx"
+        if ext not in fileio.SAVE_EXT:
+            path += ".csv" if "csv" in chosen.lower() else ".ods" if ".ods" in chosen else ".xlsx"
+        if path.lower().endswith(".ods") and not self._ods_ok(v):
+            return False
         if not self._save_to(v, path):
             return False
         v.path = path
@@ -2188,7 +2216,7 @@ class MainWindow(DataToolsMixin, QMainWindow):
     def about(self):
         QMessageBox.about(self, f"Acerca de {APP}",
                           f"<h3>{APP}</h3><p>Versión {__version__}<br>© 2026 {__publisher__}</p>"
-                          "<p>Hojas de cálculo.<br>Abre y guarda libros de Excel (.xlsx) y CSV, con más de 150 "
+                          "<p>Hojas de cálculo.<br>Abre y guarda libros de Excel (.xlsx), OpenDocument (.ods) y CSV, con más de 150 "
                           "funciones en español, y exporta a PDF.</p>")
 
     # ================================================================ actualizaciones

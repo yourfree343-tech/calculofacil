@@ -282,6 +282,71 @@ check("se guarda el filtro", t.filter and t.filter["crit"] == {0: frozenset({"Fe
       t.hidden_rows == frozenset({1, 3}), (t.filter, t.hidden_rows))
 check("se guarda el zoom y lo inmovilizado", t.zoom == 120 and t.freeze == (1, 0))
 
+# ------------------------------------------------------------------ OpenDocument (.ods)
+print("OpenDocument")
+from calculofacil import fileio, odsio  # noqa: E402
+from calculofacil.numfmt import format_value  # noqa: E402
+from dataclasses import replace  # noqa: E402
+for canon, ods in (("=SUM(A1:A3)", "of:=SUM([.A1:.A3])"),
+                   ("=IF($B$2>0,'Mi hoja'!C3,\"a;b\")", "of:=IF([.$B$2]>0;['Mi hoja'.C3];\"a;b\")"),
+                   ("=SUM(Hoja2!A:A)", "of:=SUM([Hoja2.A$1:.A$1048576])"),
+                   ("=AND(TRUE,FALSE)", "of:=AND(TRUE();FALSE())")):
+    check(f"fórmula {canon} en .ods", odsio.formula_to_ods(canon) == ods, odsio.formula_to_ods(canon))
+    check(f"fórmula {canon} desde .ods", odsio.formula_from_ods(ods) == canon, odsio.formula_from_ods(ods))
+check("fórmula de LibreOffice con hoja absoluta", odsio.formula_from_ods("of:=[$Datos.B2]*2") == "=Datos!B2*2")
+check("fórmula con prefijo de Excel", odsio.formula_from_ods("of:=COM.MICROSOFT.CONCAT([.A1];[.B1])")
+      == "=CONCAT(A1,B1)")
+w2 = MainWindow()
+v2 = w2.new_book()
+b2, s2 = v2.wb, v2.sheet
+fmts = ["#,##0.00", '#,##0.00 "€"', "0%", "0.00%", "dd/mm/yyyy", "hh:mm", "dd/mm/yyyy hh:mm",
+        "0.00E+00", "@", "#,##0;[Red]-#,##0", 'd "de" mmmm "de" yyyy', "[h]:mm"]
+for i, f in enumerate(fmts):
+    b2.set_input(s2, i, 0, "46096,5" if "h" in f or "d" in f else "1234,5")
+    b2.style_range(s2, (i, 0, i, 0), lambda st, f=f: replace(st, fmt=f))
+b2.set_input(s2, 0, 1, "=A1*2")
+b2.set_input(s2, 1, 1, "Texto  con dos espacios")
+b2.set_input(s2, 2, 1, "=SUMA(A1:A2)")
+s2.merges = [(14, 0, 14, 2)]
+s2.col_widths = {0: 140}
+s2.hidden_rows = frozenset({13})
+s2.notes = {(0, 1): "Una nota"}
+s2.freeze = (1, 0)
+s2.zoom = 130
+b2.set_input(s2, 14, 0, "Combinada")
+data = odsio.write_ods(b2)
+b3, warns3 = odsio.read_ods(data)
+s3 = b3.sheets[0]
+same = all(format_value(b2.value(s2, i, 0), fmts[i])[0] == format_value(b3.value(s3, i, 0), s3.cells[(i, 0)].style.fmt)[0]
+           for i in range(len(fmts)))
+check("formatos de número en .ods", same, [(fmts[i], s3.cells[(i, 0)].style.fmt) for i in range(len(fmts))])
+check("fórmulas en .ods", s3.cells[(0, 1)].formula == "=A1*2" and b3.value(s3, 2, 1) == b2.value(s2, 2, 1))
+check("texto con espacios en .ods", b3.value(s3, 1, 1) == "Texto  con dos espacios")
+check("combinada, ancho, oculta, nota", s3.merges == [(14, 0, 14, 2)] and s3.col_widths.get(0) == 140
+      and s3.hidden_rows == frozenset({13}) and s3.notes == {(0, 1): "Una nota"},
+      (s3.merges, s3.col_widths, s3.hidden_rows, s3.notes))
+check("inmovilizar y zoom en .ods", s3.freeze == (1, 0) and s3.zoom == 130 and not warns3, (s3.freeze, s3.zoom, warns3))
+import zipfile, io  # noqa: E401,E402
+with zipfile.ZipFile(io.BytesIO(data)) as z:
+    check("mimetype el primero y sin comprimir", z.namelist()[0] == "mimetype"
+          and z.infolist()[0].compress_type == zipfile.ZIP_STORED)
+pods = os.path.join(OUT, "libro.ods")
+check("guardar .ods sin gráficos no pregunta", w2._save_to(v2, pods) and os.path.exists(pods))
+check("abrir .ods desde la ventana", w2.open_path(pods) is not None)
+b2.mark_saved()
+for vv in w2.views():
+    vv.wb.mark_saved()
+w2.close()
+# el libro con gráficos y filtros avisa antes de guardar en .ods
+boxes.clear()
+v.path = os.path.join(OUT, "novedades.ods")
+QMessageBox.exec = lambda self: boxes.append(self.text()) or 0
+check("aviso al guardar en .ods lo que no cabe", w.save() is False and boxes
+      and "gráficos" in boxes[-1] and not os.path.exists(v.path), boxes[-1:] if boxes else boxes)
+check("lo que pierde el .ods", odsio.lost_on_save(wb) == ["filtros", "formato condicional", "gráficos",
+                                                         "listas desplegables"], odsio.lost_on_save(wb))
+check("filtro de abrir con .ods", "*.ods" in fileio.OPEN_FILTER and any("*.ods" in f for f in fileio.SAVE_FILTERS))
+
 g.grab().save(os.path.join(OUT, "novedades.png"))
 wb.mark_saved()
 w.close()

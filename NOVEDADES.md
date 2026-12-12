@@ -12,6 +12,9 @@
 - **Zoom** del 25 al 400 % (barra de estado, Ctrl + rueda o Ctrl+Alt+= y Ctrl+Alt+-).
 - Datos: **quitar duplicados**, **texto en columnas** y **buscar objetivo**.
 - Todo esto se guarda en el .xlsx y se lee de los libros de Excel: ya no se avisa de que se pierde.
+- **Abre y guarda hojas OpenDocument (.ods)**, las de LibreOffice: valores, fórmulas, formatos de número, estilos,
+  bordes, celdas combinadas, anchos, filas ocultas, notas, inmovilizar y zoom. Excel también abre estos .ods.
+  Los gráficos, el formato condicional, las listas y los filtros solo se guardan en .xlsx: avisa antes de perderlos.
 
 ## 1.0.0
 Primera versión de CálculoFácil, hojas de cálculo:

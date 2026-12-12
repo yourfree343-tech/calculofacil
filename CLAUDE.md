@@ -11,7 +11,7 @@ iconos, actualizador, instalador). Toda la interfaz va en español. Python 3.11 
   Usa `CALCULOFACIL_INI` (ajustes) y cambia `LOCALAPPDATA` (recuperación) para no tocar lo real.
 - Las capturas en modo offscreen salen sin letras: para ver la interfaz real abre la ventana y usa `grab()`.
 - `tests\prueba_novedades.py <carpeta>`: lo de la 1.1 (gráficos, formato condicional, listas, notas, filtro, quitar
-  duplicados, texto en columnas, buscar objetivo, inmovilizar, zoom y guardarlo en .xlsx). Debe terminar con `TODO OK`.
+  duplicados, texto en columnas, buscar objetivo, inmovilizar, zoom, guardarlo en .xlsx y el .ods). Debe terminar con `TODO OK`.
   Los cuadros se contestan solos cambiando su `exec`.
 - Diagnóstico del .exe: `dist\CalculoFacil\CalculoFacil.exe --diagnostico salida.txt` (fórmulas, XLSX, CSV, PDF).
 - El .exe guarda los fallos en `%TEMP%\CalculoFacil-error.txt`.
@@ -24,7 +24,7 @@ iconos, actualizador, instalador). Toda la interfaz va en español. Python 3.11 
 - `numfmt.py`: interpretar lo que se escribe (`parse_input`) y formatos de número de Excel (`format_value`).
 - `workbook.py`: `Style`, `Cell` (inmutables), `Sheet`, `Workbook` (cálculo perezoso con caché, deshacer por
   transacciones `begin/put/set_attr/commit`, editar, rellenar, insertar, ordenar, hojas, buscar).
-- `xlsxio.py` (leer y escribir .xlsx con openpyxl), `fileio.py` (abrir/guardar, CSV, PDF e impresión).
+- `xlsxio.py` (leer y escribir .xlsx con openpyxl), `fileio.py` (abrir/guardar, ODS, CSV, PDF e impresión).
 - `grid.py`: `SheetModel`, `CellDelegate` (pinta celdas, texto desbordado, bordes), `GridView`, `CellEditor`,
   `PointMixin` (señalar celdas con el ratón al escribir una fórmula).
 - `main_window.py` (ventana, barra de fórmulas, hojas, portapapeles, recuperación en
@@ -40,6 +40,12 @@ iconos, actualizador, instalador). Toda la interfaz va en español. Python 3.11 
   sigue viva y revienta con «already deleted»).
 - Gráficos para Excel con openpyxl: hay que poner `x_axis.delete = False` y `y_axis.delete = False` (si no, Excel los
   pinta sin ejes) y `overlay = False` en título y leyenda.
+- `odsio.py`: leer y escribir .ods (ElementTree de la librería estándar: en este venv no hay lxml). Fórmulas a
+  OpenFormula (`formula_to_ods` / `formula_from_ods`: «[.A1:.B2]», «;», `TRUE()`), formatos de número de Excel ↔
+  estilos `number:*` (`format_to_ods` / `_style_to_format`), zoom e inmovilizar en `settings.xml` (Excel no lo lee ni
+  lo escribe; LibreOffice sí). Gráficos, formato condicional, listas y filtros no van al .ods: `lost_on_save` y la
+  ventana avisa antes de guardar. Excel escribe el ancho de las 16384 columnas: un tramo de más de 256 columnas
+  repetidas es el ancho por defecto y no se guarda.
 - `theme.py` (acento verde), `icons.py`, `updater.py`: de la base común.
 
 ## Reglas del núcleo (no las rompas)

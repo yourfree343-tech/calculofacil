@@ -2,7 +2,7 @@
 
 # CálculoFácil
 
-Hojas de cálculo para Windows 10 y 11, de **Agencia Daga**. Abre y guarda libros de Excel (.xlsx).
+Hojas de cálculo para Windows 10 y 11, de **Agencia Daga**. Abre y guarda libros de Excel (.xlsx) y de LibreOffice (.ods).
 
 ![CálculoFácil en tema claro](docs/captura.png)
 
@@ -29,15 +29,17 @@ El programa busca actualizaciones al iniciarse (se puede desactivar en el menú 
 - **Formato condicional** (resaltar valores, duplicados, los N mayores, escalas de colores y barras de datos),
   **filtros**, **listas desplegables** y **notas** en las celdas.
 - **Inmovilizar** filas y columnas, **zoom**, quitar duplicados, texto en columnas y buscar objetivo.
-- **Archivos:** abre y guarda Excel (.xlsx) y CSV; exporta a PDF e imprime.
+- **Archivos:** abre y guarda Excel (.xlsx), OpenDocument (.ods, el de LibreOffice) y CSV; exporta a PDF e imprime.
+  Lo que se guarda se abre en Excel, LibreOffice y Google Sheets.
 - Copia automática cada minuto: si el programa o el equipo se cierran de golpe, ofrece recuperar el libro.
 - Varios libros en pestañas, tema claro y oscuro:
 
 ![CálculoFácil en tema oscuro](docs/captura_oscuro.png)
 
 ### Lo que todavía no hace
-Imágenes, tablas dinámicas, tablas con formato, macros, gráficos con datos de otra hoja y hojas .xls u .ods. Si un
-.xlsx tiene algo de esto, CálculoFácil lo avisa al abrirlo.
+Imágenes, tablas dinámicas, tablas con formato, macros, gráficos con datos de otra hoja y hojas .xls. En .ods no lee
+ni guarda gráficos, formato condicional, listas ni filtros (en .xlsx sí). Si un libro tiene algo que no lee,
+CálculoFácil lo avisa al abrirlo.
 
 ## Desarrollo
 Python 3.11 + PySide6 + openpyxl.

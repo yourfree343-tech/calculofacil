@@ -1855,19 +1855,24 @@ class MainWindow(DataToolsMixin, QMainWindow):
             os.startfile(path)
 
     def print_book(self):
-        from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+        """Vista previa propia: el diálogo moderno de Windows 11 no la dibuja en programas de escritorio."""
+        from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
         v = self.view
-        opts = self._print_options("Imprimir", "Siguiente…")
+        opts = self._print_options("Imprimir", "Vista previa…")
         if opts is None:
             return
         pr = QPrinter(QPrinter.HighResolution)
         pr.setFullPage(True)
         pr.setPageLayout(fileio.page_layout(opts["landscape"]))
         pr.setDocName(v.name)
-        dlg = QPrintDialog(pr, self)
-        dlg.setWindowTitle("Imprimir")
-        if dlg.exec() != QPrintDialog.Accepted:
-            return
+        dlg = QPrintPreviewDialog(pr, self)
+        dlg.setWindowTitle(f"{APP} - Vista previa de impresión")
+        dlg.resize(max(900, self.width() * 3 // 4), max(700, self.height() * 9 // 10))
+        dlg.paintRequested.connect(lambda p: self._paint_book(v, opts, p))
+        if dlg.exec():                   # la vista previa se cierra aceptada al imprimir
+            self.statusBar().showMessage("Enviado a la impresora.", 5000)
+
+    def _paint_book(self, v, opts, pr):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             fileio.render(v.wb, v.sheet, pr, title=f"{os.path.splitext(v.name)[0]} — {v.sheet.name}", **opts)
@@ -1876,7 +1881,6 @@ class MainWindow(DataToolsMixin, QMainWindow):
             QMessageBox.warning(self, APP, f"No se pudo imprimir:\n{e}")
             return
         QApplication.restoreOverrideCursor()
-        self.statusBar().showMessage("Enviado a la impresora.", 5000)
 
     # ================================================================ abrir, nuevo y guardar
     def _last_dir(self, key="last_dir"):

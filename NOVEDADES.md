@@ -1,5 +1,9 @@
 # Novedades
 
+## 1.1.1
+- **Vista previa al imprimir**: el cuadro de impresión de Windows 11 decía «Esta aplicación no admite la vista
+  previa de impresión». Ahora Imprimir muestra antes las hojas tal como saldrán, con los gráficos.
+
 ## 1.1.0
 - **Gráficos** de columnas, barras, líneas, áreas y circulares (Insertar › Gráfico, Alt+F1). Se mueven y se cambian
   de tamaño con el ratón, cambian solos con los datos y salen en el PDF, al imprimir y en Excel.

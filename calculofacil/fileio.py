@@ -235,9 +235,8 @@ def page_layout(landscape=False, paper="A4"):
                        QMarginsF(0, 0, 0, 0), QPageLayout.Millimeter)
 
 
-def render(wb, sheet, device, rect=None, landscape=False, fit_width=True, gridlines=True, margins_mm=15,
-           title=None):
-    """Dibuja el rango en un QPdfWriter o QPrinter, en páginas. Devuelve el número de páginas."""
+def _prepare(wb, sheet, full, res, rect, fit_width, gridlines, margins_mm, title):
+    """Maqueta la hoja para un papel de `full` píxeles a `res` ppp. Devuelve lo necesario para dibujar."""
     doc = QTextDocument()
     doc.setDocumentMargin(0)
     doc.setDefaultFont(QFont("Calibri", 11))
@@ -247,50 +246,92 @@ def render(wb, sheet, device, rect=None, landscape=False, fit_width=True, gridli
         body += (f'<p style="margin-top:12px"><img src="chart://{i}" width="{int(ch.get("w", 480))}" '
                  f'height="{int(ch.get("h", 288))}"></p>')
     doc.setHtml(body)
-    full = device.pageLayout().fullRectPixels(device.resolution())
-    mm = device.resolution() / 25.4
+    mm = res / 25.4
     avail_w = full.width() - 2 * margins_mm * mm
     avail_h = full.height() - 2 * margins_mm * mm - (8 * mm if title else 0)
     # tamaño natural de la tabla (en px a 96 ppp)
     doc.setTextWidth(-1)
     natural_w = doc.idealWidth()
-    k96 = device.resolution() / 96
+    k96 = res / 96
     scale = k96
     if fit_width and natural_w * k96 > avail_w:
         scale = avail_w / natural_w
     page_h = avail_h / scale
     doc.setTextWidth(max(natural_w, avail_w / scale) if not fit_width else natural_w)
     doc.setPageSize(QSizeF(doc.textWidth(), page_h))
-    n = doc.pageCount()
+    return dict(doc=doc, mm=mm, avail_w=avail_w, scale=scale, page_h=page_h, n=doc.pageCount(),
+                margins_mm=margins_mm, title=title)
+
+
+def _paint_page(p, L, i):
+    doc, mm, scale, page_h, title, margins_mm = L["doc"], L["mm"], L["scale"], L["page_h"], L["title"], L["margins_mm"]
+    p.save()
+    top = margins_mm * mm + (8 * mm if title else 0)
+    if title:
+        f = QFont("Calibri")
+        f.setPointSizeF(9)
+        p.setFont(f)
+        p.setPen(Qt.gray)
+        p.drawText(QRectF(margins_mm * mm, margins_mm * mm - 2 * mm, L["avail_w"], 8 * mm),
+                   Qt.AlignLeft | Qt.AlignTop, title)
+        p.drawText(QRectF(margins_mm * mm, margins_mm * mm - 2 * mm, L["avail_w"], 8 * mm),
+                   Qt.AlignRight | Qt.AlignTop, f"{i + 1} / {L['n']}")
+    p.translate(margins_mm * mm, top)
+    p.scale(scale, scale)
+    p.translate(0, -i * page_h)
+    clip = QRectF(0, i * page_h, doc.textWidth(), page_h)
+    p.setClipRect(clip)
+    ctx = QAbstractTextDocumentLayout.PaintContext()
+    ctx.clip = clip
+    doc.documentLayout().draw(p, ctx)
+    p.restore()
+
+
+def render(wb, sheet, device, rect=None, landscape=False, fit_width=True, gridlines=True, margins_mm=15,
+           title=None):
+    """Dibuja el rango en un QPdfWriter o QPrinter, en páginas. Devuelve el número de páginas."""
+    full = device.pageLayout().fullRectPixels(device.resolution())
+    L = _prepare(wb, sheet, full, device.resolution(), rect, fit_width, gridlines, margins_mm, title)
     p = QPainter(device)
     if not p.isActive():
         raise OSError("No se pudo empezar a dibujar las páginas.")
-    layout = doc.documentLayout()
-    for i in range(n):
+    for i in range(L["n"]):
         if i:
             device.newPage()
-        p.save()
-        top = margins_mm * mm + (8 * mm if title else 0)
-        if title:
-            f = QFont("Calibri")
-            f.setPointSizeF(9)
-            p.setFont(f)
-            p.setPen(Qt.gray)
-            p.drawText(QRectF(margins_mm * mm, margins_mm * mm - 2 * mm, avail_w, 8 * mm), Qt.AlignLeft | Qt.AlignTop,
-                       title)
-            p.drawText(QRectF(margins_mm * mm, margins_mm * mm - 2 * mm, avail_w, 8 * mm), Qt.AlignRight | Qt.AlignTop,
-                       f"{i + 1} / {n}")
-        p.translate(margins_mm * mm, top)
-        p.scale(scale, scale)
-        p.translate(0, -i * page_h)
-        clip = QRectF(0, i * page_h, doc.textWidth(), page_h)
-        p.setClipRect(clip)
-        ctx = QAbstractTextDocumentLayout.PaintContext()
-        ctx.clip = clip
-        layout.draw(p, ctx)
-        p.restore()
+        _paint_page(p, L, i)
     p.end()
-    return n
+    return L["n"]
+
+
+class PageImages:
+    """Las páginas de la hoja como imágenes (para el cuadro de impresión de Windows)."""
+
+    def __init__(self, wb, sheet, rect=None, landscape=False, fit_width=True, gridlines=True, margins_mm=15,
+                 title=None):
+        self.args = (wb, sheet, rect, fit_width, gridlines, margins_mm, title)
+        self.layout = page_layout(landscape)
+        self._cache = {}
+
+    def _layout_at(self, dpi):
+        dpi = int(round(dpi))
+        if dpi not in self._cache:
+            wb, sheet, rect, fit_width, gridlines, margins_mm, title = self.args
+            full = self.layout.fullRectPixels(dpi)
+            self._cache = {dpi: (full, _prepare(wb, sheet, full, dpi, rect, fit_width, gridlines, margins_mm, title))}
+        return self._cache[dpi]
+
+    def count(self):
+        return self._layout_at(96)[1]["n"]
+
+    def page(self, i, dpi):
+        full, L = self._layout_at(dpi)
+        img = QImage(full.width(), full.height(), QImage.Format_ARGB32_Premultiplied)
+        img.fill(Qt.white)
+        p = QPainter(img)
+        _paint_page(p, L, i)
+        p.end()
+        size = self.layout.fullRect(QPageLayout.Inch)
+        return img, (size.width(), size.height())
 
 
 def export_pdf(wb, sheet, path, rect=None, landscape=False, fit_width=True, gridlines=True, title=None):

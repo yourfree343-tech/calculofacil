@@ -1,5 +1,11 @@
 # Novedades
 
+## 1.1.2
+- **La vista previa sale en el cuadro de impresión de Windows 11** (el de siempre, con la impresora, las copias,
+  el color y la orientación), en lugar del aviso «Esta aplicación no admite la vista previa de impresión».
+  Ya no hay una pantalla propia antes de imprimir.
+- En «Páginas» se puede elegir un intervalo (por ejemplo 1-3, 5).
+
 ## 1.1.1
 - **Vista previa al imprimir**: el cuadro de impresión de Windows 11 decía «Esta aplicación no admite la vista
   previa de impresión». Ahora Imprimir muestra antes las hojas tal como saldrán, con los gráficos.
